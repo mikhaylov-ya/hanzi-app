@@ -227,6 +227,71 @@
   .tf-feedback.bad { color: #b91c1c; }
   .text-foot { margin-top: 18px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; }
 
+  /* ===== Внешние ссылки Arch Chinese ===== */
+  .arch-link {
+    display: inline-block; margin-left: 5px; padding: 0 2px;
+    font-size: 11.5px; font-weight: 700; line-height: 1.4;
+    color: var(--accent-2); text-decoration: none;
+    border-bottom: 1px dashed currentColor; white-space: nowrap;
+    vertical-align: middle;
+  }
+  .arch-link:hover { color: var(--accent); }
+  .conf .arch-link { margin-left: 0; }
+  .card.flash { animation: cardFlash 1.8s ease; }
+  @keyframes cardFlash {
+    0%, 100% { box-shadow: var(--shadow); }
+    20%, 65% { box-shadow: 0 0 0 3px #ffe08a, var(--shadow); }
+  }
+
+  /* ===== Карточка слова по клику в тексте ===== */
+  .word-modal-backdrop {
+    position: fixed; inset: 0; z-index: 2000;
+    background: rgba(15, 23, 42, .48);
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px;
+  }
+  .word-modal {
+    position: relative; width: min(640px, 100%); max-height: min(86vh, 760px);
+    overflow: auto; background: var(--card); border-radius: 18px;
+    padding: 22px 24px 20px; box-shadow: 0 24px 70px rgba(10, 20, 40, .3);
+    animation: wmIn .16s ease-out;
+  }
+  @keyframes wmIn { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
+  .wm-close {
+    position: absolute; top: 10px; right: 12px; z-index: 1;
+    border: none; background: #eef2f7; color: var(--muted);
+    width: 32px; height: 32px; border-radius: 50%; cursor: pointer;
+    font-size: 17px; line-height: 1;
+  }
+  .wm-close:hover { background: #e0e8f2; color: var(--ink); }
+  .wm-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding-right: 28px; }
+  .wm-hanzi { font-size: 32px; font-weight: 800; line-height: 1.2; }
+  .wm-pinyin { font-size: 16px; color: var(--accent-2); font-style: italic; }
+  .wm-ru { font-size: 16px; font-weight: 600; }
+  .wm-speak { border: none; background: #eef2f7; border-radius: 8px; padding: 2px 8px; cursor: pointer; font-size: 14px; }
+  .wm-speak:hover { background: #dde6f0; }
+  .wm-sec { margin-top: 14px; }
+  .wm-sec-title { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--accent-2); margin-bottom: 5px; }
+  .wm-text { font-size: 14px; }
+  .wm-examples { list-style: none; margin: 0; padding: 0; }
+  .wm-examples li { padding: 6px 0; border-bottom: 1px dashed #eef1f5; font-size: 14px; }
+  .wm-examples li:last-child { border-bottom: none; }
+  .wm-examples .zh { font-size: 15px; }
+  .wm-examples .ru { font-size: 12.5px; color: var(--muted); }
+  .wm-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .wm-actions .btn { padding: 8px 14px; font-size: 13px; }
+  .wm-conf { margin: 0; padding-left: 20px; font-size: 13.5px; }
+  .wm-conf li { margin: 6px 0; }
+
+  @media (max-width: 620px) {
+    .word-modal-backdrop { align-items: flex-end; padding: 0; }
+    .word-modal {
+      width: 100%; max-height: 90vh; border-radius: 18px 18px 0 0;
+      padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
+    }
+    .wm-hanzi { font-size: 28px; }
+  }
+
   /* ===== Данные / импорт ===== */
   .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .data-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 14px; }
@@ -325,6 +390,7 @@
 <script src="src/store.js"></script>
 <script src="src/parsers.js"></script>
 <script src="src/api.js"></script>
+<script src="src/word-links.js"></script>
 <script src="src/text-reader.js"></script>
 <script src="src/cards.js"></script>
 <script src="src/data-panel.js"></script>

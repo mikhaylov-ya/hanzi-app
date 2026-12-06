@@ -43,9 +43,10 @@ function renderDict() {
     const ws = currentLesson.words.filter(w => (w.grp || "Без темы") === g);
     html += `<div class="grp-title">${esc(g)}</div>`;
     ws.forEach(w => {
-      html += `<div class="card">
+      const arch = window.HanziLinks ? window.HanziLinks.archLink(w.h, "Arch ↗") : "";
+      html += `<div class="card" data-word="${escAttr(w.h)}">
         <div class="head">
-          <span class="hanzi">${esc(w.h)}</span>
+          <span class="hanzi">${esc(w.h)}</span>${arch}
           <button class="speak" data-speak="${escAttr(w.h)}" title="Прослушать (zh-CN)">🔊</button>
           <span class="pinyin">${esc(w.p)}</span>
           <span class="ru">${esc(w.ru)}</span>
@@ -72,7 +73,8 @@ function renderDict() {
         if (w.confusables && w.confusables.length) {
           html += `<div class="bd"><b>Похожие (形近字):</b><ul class="conf">`;
           w.confusables.forEach(c => {
-            html += `<li><span class="zh">${esc(c.h)}</span> <span class="pinyin">${esc(c.p)}</span> — ${esc(c.diff)}</li>`;
+            const linked = window.HanziLinks ? window.HanziLinks.archLink(c.h, c.h) : "";
+            html += `<li><span class="zh">${linked || esc(c.h)}</span> <span class="pinyin">${esc(c.p)}</span> — ${esc(c.diff)}</li>`;
           });
           html += `</ul></div>`;
         }

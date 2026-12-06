@@ -428,6 +428,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
 
   function setLesson(l) {
     if (!l) return;
+    closeWordDetail();
     lesson = l;
     ensureInit();
     if (!els.root) return;
@@ -879,7 +880,7 @@ ${knownLines || "(только слова урока)"}
     if (!words.length) return out;
     const re = new RegExp("(" + words.map(reEsc).join("|") + ")", "g");
     return out.replace(re, function (m) {
-      return `<mark class="tw" data-h="${escAttr(m)}">${m}</mark>`;
+      return `<mark class="tw" data-h="${escAttr(m)}" title="Клик — озвучить и открыть карточку">${m}</mark>`;
     });
   }
 
@@ -893,7 +894,9 @@ ${knownLines || "(только слова урока)"}
     if (!t) return;
 
     if (t.matches("mark.tw")) {
-      speak(t.getAttribute("data-h") || t.textContent);
+      const h = t.getAttribute("data-h") || t.textContent;
+      speak(h);
+      openWordDetail(h);
       return;
     }
     if (t.hasAttribute("data-tf-pick")) { handleTf(t); return; }
@@ -989,6 +992,137 @@ ${knownLines || "(только слова урока)"}
       ta.remove();
       return ok;
     } catch (e) { return false; }
+  }
+
+  /* ---------- карточка слова по клику ---------- */
+  let modalEl = null;
+  let modalKey = null;
+
+  function closeWordDetail() {
+    if (modalEl) {
+      modalEl.remove();
+      modalEl = null;
+    }
+    if (modalKey) {
+      document.removeEventListener("keydown", modalKey);
+      modalKey = null;
+    }
+    document.body.style.overflow = "";
+  }
+
+  function findWord(h) {
+    if (lesson && lesson.words) {
+      const found = lesson.words.find(function (w) { return w.h === h; });
+      if (found) return found;
+    }
+    if (window.HanziStore) {
+      const known = window.HanziStore.getKnown().find(function (w) { return w.h === h; });
+      if (known) return known;
+    }
+    return { h: h, p: "", ru: "", ex: [], confusables: [] };
+  }
+
+  function openInDict(h) {
+    if (window.switchPanel) window.switchPanel("dict");
+    setTimeout(function () {
+      const cards = document.querySelectorAll("#dict .card");
+      const card = Array.from(cards).find(function (c) { return c.getAttribute("data-word") === h; });
+      if (!card) return;
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      card.classList.add("flash");
+      setTimeout(function () { card.classList.remove("flash"); }, 1900);
+    }, 80);
+  }
+
+  function archLink(h, label) {
+    return window.HanziLinks ? window.HanziLinks.archLink(h, label) : "";
+  }
+
+  function wordModalHtml(w) {
+    const ex = arr(w.ex);
+    const conf = arr(w.confusables);
+    const prod = w.production || {};
+    let html = `<div class="wm-head">
+      <span class="wm-hanzi">${esc(w.h)}</span>${archLink(w.h, "Arch ↗")}
+      <button class="wm-speak" data-wm-speak type="button" title="Прослушать">🔊</button>
+      <span class="wm-pinyin">${esc(w.p)}</span>
+      <span class="wm-ru">${esc(w.ru)}</span>
+    </div>`;
+
+    if (w.hsk) html += `<div class="wm-sec"><span class="badge">${esc(w.hsk)}</span></div>`;
+    if (w.note) html += `<div class="note">💡 ${esc(w.note)}</div>`;
+
+    if (ex.length) {
+      html += `<div class="wm-sec"><div class="wm-sec-title">Примеры</div><ul class="wm-examples">`;
+      ex.forEach(function (e) {
+        html += `<li><span class="zh">${esc(e.zh)}</span> <button class="speak-sm" type="button" data-wm-example="${escAttr(e.zh)}" title="Прослушать">🔊</button><div class="ru">${esc(e.ru)}</div></li>`;
+      });
+      html += `</ul></div>`;
+    }
+    if (w.structure) html += `<div class="wm-sec"><div class="wm-sec-title">Этимология</div><div class="wm-text">${esc(w.structure)}</div></div>`;
+    if (w.mnemonic) html += `<div class="wm-sec"><div class="wm-sec-title">Мнемоника</div><div class="wm-text">${esc(w.mnemonic)}</div></div>`;
+    if (w.usage) html += `<div class="wm-sec"><div class="wm-sec-title">Употребление</div><div class="wm-text">${esc(w.usage)}</div></div>`;
+    if (conf.length) {
+      html += `<div class="wm-sec"><div class="wm-sec-title">Похожие (形近字)</div><ul class="wm-conf">`;
+      conf.forEach(function (c) {
+        const linked = archLink(c.h, c.h);
+        html += `<li><span class="zh">${linked || esc(c.h)}</span> <span class="pinyin">${esc(c.p)}</span> — ${esc(c.diff)}</li>`;
+      });
+      html += `</ul></div>`;
+    }
+    if (prod.syn || prod.sem || prod.comm) {
+      html += `<div class="wm-sec"><div class="wm-sec-title">Задание</div><ol class="prod">`;
+      if (prod.syn) html += `<li><b>Синтаксис:</b> ${esc(prod.syn)}</li>`;
+      if (prod.sem) html += `<li><b>Смысл:</b> ${esc(prod.sem)}</li>`;
+      if (prod.comm) html += `<li><b>Коммуникатив:</b> ${esc(prod.comm)}</li>`;
+      html += `</ol></div>`;
+    }
+    if (!ex.length && !w.structure && !w.mnemonic && !w.usage && !conf.length) {
+      html += `<div class="wm-sec hint">Карточка ещё не заполнена — можно сгенерировать её во вкладке «Карточки».</div>`;
+    }
+    html += `<div class="wm-actions">
+      <button class="btn" type="button" data-wm-dict>📖 Открыть в словаре</button>
+      <button class="btn ghost" type="button" data-wm-close>Закрыть</button>
+    </div>`;
+    return html;
+  }
+
+  function openWordDetail(h) {
+    const word = findWord(h);
+    if (!word) return;
+    closeWordDetail();
+    const backdrop = document.createElement("div");
+    backdrop.className = "word-modal-backdrop";
+    backdrop.innerHTML = `<div class="word-modal" role="dialog" aria-modal="true" aria-label="${escAttr(word.h)}">${wordModalHtml(word)}<button class="wm-close" type="button" data-wm-close aria-label="Закрыть">×</button></div>`;
+    document.body.appendChild(backdrop);
+    document.body.style.overflow = "hidden";
+    modalEl = backdrop;
+
+    backdrop.addEventListener("click", function (e) {
+      if (e.target === backdrop) closeWordDetail();
+    });
+    backdrop.querySelectorAll("[data-wm-close]").forEach(function (b) {
+      b.addEventListener("click", closeWordDetail);
+    });
+    backdrop.querySelectorAll("[data-wm-speak]").forEach(function (b) {
+      b.addEventListener("click", function () { speak(word.h); });
+    });
+    backdrop.querySelectorAll("[data-wm-example]").forEach(function (b) {
+      b.addEventListener("click", function () { speak(b.getAttribute("data-wm-example")); });
+    });
+    const dictBtn = backdrop.querySelector("[data-wm-dict]");
+    if (dictBtn) {
+      dictBtn.addEventListener("click", function () {
+        closeWordDetail();
+        openInDict(word.h);
+      });
+    }
+    modalKey = function (e) {
+      if (e.key === "Escape") closeWordDetail();
+    };
+    document.addEventListener("keydown", modalKey);
+    const close = backdrop.querySelector(".wm-close");
+    if (close) close.focus();
   }
 
   window.TextReader = { setLesson: setLesson };
