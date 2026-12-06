@@ -1,0 +1,15 @@
+{
+  "name": "hanzi-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Локальный тренажёр китайских слов: импорт списков, карточки и тексты через DeepSeek",
+  "type": "module",
+  "scripts": {
+    "build": "node build-single.mjs",
+    "serve": "python3 -m http.server 8080"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
