@@ -10,6 +10,7 @@
   let els = {};
   let pendingCurrent = null;
   let pendingKnown = null;
+  let lastImportTitle = "";
 
   function str(v) { return v == null ? "" : String(v).trim(); }
   function esc(v) {
@@ -27,9 +28,9 @@
 <div class="data-grid">
   <section class="data-card">
     <h2>📚 Текущий изучаемый список</h2>
-    <p class="hint">Заменит слова текущего урока. Можно прислать только иероглифы — пиньинь посчитается, а карточки допишет DeepSeek.</p>
+    <p class="hint">Список слов с переводом или без. Пиньинь посчитается сам, а словарные блоки можно разобрать в «Словаре».</p>
     <div class="field">
-      <label for="data-title">Название урока</label>
+      <label for="data-title">Название списка</label>
       <input id="data-title" type="text" maxlength="120" placeholder="Например: Банк и оплата">
     </div>
     <div class="field">
@@ -40,11 +41,21 @@
       <label for="data-current-text">Или вставь текст</label>
       <textarea id="data-current-text" rows="6" placeholder="今天 — jīntiān — сегодня&#10;医院 — yīyuàn — больница&#10;或者 просто: 今天"></textarea>
     </div>
+    <div class="radio-row">
+      <label><input type="radio" name="data-current-mode" value="add" checked> Добавить как новый список</label>
+      <label><input type="radio" name="data-current-mode" value="replace"> Заменить текущий список</label>
+    </div>
+    <label class="check-row" for="data-archive-prev">
+      <input type="checkbox" id="data-archive-prev" checked>
+      <span>Прошлый список выучен — добавить его слова в известные</span>
+    </label>
+    <div class="hint" id="data-archive-hint">Если снять галочку, прошлый список останется в статусе «Изучается».</div>
     <div class="gen-actions" style="margin:8px 0 0">
-      <button class="btn" data-import-current type="button">Импортировать в урок</button>
+      <button class="btn" data-import-current type="button">Импортировать в список</button>
       <button class="btn ghost" data-export-current type="button">Скачать .txt</button>
     </div>
     <div id="data-current-preview"></div>
+    <div id="data-current-next"></div>
     <div class="import-status" id="data-current-status"></div>
   </section>
 
@@ -74,7 +85,7 @@
 
 <section class="data-card">
   <h2>💾 Резервная копия и перенос</h2>
-  <p class="hint">JSON содержит уроки и известные слова, но не API-ключ. Скачай на одном устройстве, загрузи на другом — и всё на месте.</p>
+  <p class="hint">JSON v2 хранит списки, словарные блоки, статусы, даты и известные слова, но не ключ API. Данные живут только в этом браузере (localStorage), не на GitHub; для второго устройства скачай JSON и загрузи там.</p>
   <div class="gen-actions" style="margin:8px 0">
     <button class="btn" data-backup-download type="button">⬇️ Скачать JSON</button>
     <button class="btn ghost" data-backup-import type="button">⬆️ Загрузить JSON</button>
@@ -110,7 +121,11 @@
       currentFile: root.querySelector("#data-current-file"),
       currentText: root.querySelector("#data-current-text"),
       currentPreview: root.querySelector("#data-current-preview"),
+      currentNext: root.querySelector("#data-current-next"),
       currentStatus: root.querySelector("#data-current-status"),
+      importCurrentBtn: root.querySelector("[data-import-current]"),
+      archive: root.querySelector("#data-archive-prev"),
+      archiveHint: root.querySelector("#data-archive-hint"),
       knownFile: root.querySelector("#data-known-file"),
       knownText: root.querySelector("#data-known-text"),
       knownPreview: root.querySelector("#data-known-preview"),
@@ -141,12 +156,37 @@
     root.addEventListener("click", function (e) {
       if (e.target.closest("[data-import-current]")) importCurrent();
       else if (e.target.closest("[data-export-current]")) exportCurrent();
+      else if (e.target.closest("[data-research-current]")) startResearch();
       else if (e.target.closest("[data-import-known]")) importKnown();
       else if (e.target.closest("[data-export-known]")) exportKnown();
       else if (e.target.closest("[data-backup-download]")) downloadBackup();
       else if (e.target.closest("[data-backup-import]")) els.backupFile.click();
       else if (e.target.closest("[data-reset]")) reset();
     });
+    root.addEventListener("change", function (e) {
+      if (e.target.name === "data-current-mode") updateArchiveHint();
+    });
+  }
+
+  function currentMode() {
+    const el = document.querySelector('input[name="data-current-mode"]:checked');
+    return el ? el.value : "add";
+  }
+
+  function updateArchiveHint() {
+    if (!els.archiveHint) return;
+    if (currentMode() === "replace") {
+      els.archiveHint.textContent = "Если снять галочку, слова заменяемого списка не попадут в известные.";
+    } else {
+      els.archiveHint.textContent = "Если снять галочку, прошлый список останется в статусе «Изучается».";
+    }
+    if (els.archive) els.archive.disabled = !currentWordCount();
+  }
+
+  function currentWordCount() {
+    if (!window.HanziStore) return 0;
+    const l = window.HanziStore.getLesson();
+    return l && l.words ? l.words.length : 0;
   }
 
   function setStatus(el, text, ok) {
@@ -190,7 +230,52 @@
     container.innerHTML = html;
   }
 
+  function uniqueTitle(base) {
+    const used = new Set(window.HanziStore.getLessons().map(function (l) { return l.title; }));
+    let title = base;
+    let n = 2;
+    while (used.has(title)) title = base + " (" + (n++) + ")";
+    return title;
+  }
+
+  function isComplete(w) {
+    return window.HanziEnricher ? window.HanziEnricher.isComplete(w) : false;
+  }
+
+  function incompleteCount(lesson) {
+    return ((lesson && lesson.words) || []).filter(function (w) { return !isComplete(w); }).length;
+  }
+
+  function renderNext() {
+    if (!els.currentNext) return;
+    const lesson = window.HanziStore ? window.HanziStore.getLesson() : null;
+    if (!lesson || !lastImportTitle || lesson.title !== lastImportTitle) {
+      els.currentNext.innerHTML = "";
+      return;
+    }
+    const missing = incompleteCount(lesson);
+    if (!missing) {
+      els.currentNext.innerHTML = `<div class="import-next ok">✅ Словарные блоки для этого списка готовы.</div>`;
+      return;
+    }
+    els.currentNext.innerHTML = `<div class="import-next">
+      <span>Не хватает словарных блоков: <b>${missing}</b>.</span>
+      <button class="btn ghost btn-sm" data-research-current type="button">✨ Разобрать в «Словаре»</button>
+    </div>`;
+  }
+
+  function startResearch() {
+    if (window.switchPanel) window.switchPanel("dict");
+    if (window.HanziDictEnrich) window.HanziDictEnrich.start();
+  }
+
   function importCurrent() {
+    const dictBusy = !!(window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy());
+    const cardsBusy = !!(window.CardGenerator && window.CardGenerator.isBusy && window.CardGenerator.isBusy());
+    if (dictBusy || cardsBusy) {
+      setStatus(els.currentStatus, "Сначала дождитесь окончания разбора списка.", false);
+      return;
+    }
     const text = str(els.currentText.value);
     const result = text ? window.HanziParsers.parseWords(text) : pendingCurrent;
     if (!result || !result.words.length) {
@@ -198,10 +283,40 @@
       showPreview(els.currentPreview, result);
       return;
     }
-    const title = str(els.title.value) || "Мой урок";
-    window.HanziStore.replaceActiveLesson(title, result.words);
+
+    const mode = currentMode();
+    const base = str(els.title.value);
+    const prev = window.HanziStore.getLesson();
+    const prevWords = (prev && prev.words) || [];
+    const shouldArchive = !!(els.archive && els.archive.checked);
+
+    if (mode === "replace" && !shouldArchive && prevWords.length && prev.status !== "learned") {
+      if (!window.confirm(`Заменить список «${prev.title}»? Его слова (${prevWords.length}) не попадут в известные.`)) return;
+    }
+
+    let archived = null;
+    if (shouldArchive && prevWords.length && prev.status !== "learned") {
+      archived = window.HanziStore.markLessonLearned(window.HanziStore.getActiveIndex());
+    }
+
+    let lesson;
+    if (mode === "replace") {
+      lesson = window.HanziStore.replaceActiveLesson(base || "Мой урок", result.words);
+    } else {
+      const fallback = "Список " + (window.HanziStore.getLessons().length + 1);
+      lesson = window.HanziStore.addLesson(uniqueTitle(base || fallback), result.words);
+    }
+
+    lastImportTitle = lesson.title;
     showPreview(els.currentPreview, result);
-    setStatus(els.currentStatus, `Импортировано ${result.words.length} слов${result.duplicates ? ", склеено дублей: " + result.duplicates : ""}${result.errors.length ? ", ошибок: " + result.errors.length : ""}.`, true);
+
+    let msg = `${mode === "replace" ? "Заменён" : "Добавлен"} список «${lesson.title}»: ${result.words.length} слов`;
+    if (result.duplicates) msg += `, склеено дублей: ${result.duplicates}`;
+    if (result.errors.length) msg += `, ошибок: ${result.errors.length}`;
+    if (archived) msg += `. Прошлый список: +${archived.added} в известные (всего ${archived.total})`;
+    msg += ".";
+    setStatus(els.currentStatus, msg, true);
+    refresh();
   }
 
   function importKnown() {
@@ -261,6 +376,7 @@
         } else {
           window.HanziStore.importBackup(raw);
         }
+        lastImportTitle = "";
         setStatus(els.backupStatus, "Резервная копия загружена.", true);
         refresh();
       } catch (e) {
@@ -270,7 +386,8 @@
   }
 
   function reset() {
-    if (!window.confirm("Вернуть стартовые урок и известные слова? Текущие данные в браузере будут заменены.")) return;
+    if (!window.confirm("Вернуть стартовые списки и известные слова? Текущие данные в браузере будут заменены.")) return;
+    lastImportTitle = "";
     window.HanziStore.resetToSeed();
     setStatus(els.backupStatus, "Данные сброшены к стартовым.", true);
   }
@@ -280,8 +397,16 @@
     if (!els.root || !window.HanziStore) return;
     const lesson = window.HanziStore.getLesson();
     const stats = window.HanziStore.stats();
-    els.line.innerHTML = `Урок: <b>${esc(lesson.title)}</b> · слов: ${stats.words} · известных: ${stats.known} · заполнено карточек: ${stats.complete}`;
+    els.line.innerHTML = `Списков: <b>${stats.lessons}</b> · выучено: ${stats.learned} · известно: ${stats.known} · сейчас: «${esc(lesson.title)}» (${stats.words} слов)`;
     if (document.activeElement !== els.title) els.title.value = lesson.title || "";
+    if (els.archive) els.archive.disabled = !currentWordCount();
+    if (els.importCurrentBtn) {
+      const busy = !!((window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy()) ||
+        (window.CardGenerator && window.CardGenerator.isBusy && window.CardGenerator.isBusy()));
+      els.importCurrentBtn.disabled = busy;
+    }
+    updateArchiveHint();
+    renderNext();
   }
 
   window.DataPanel = { init: refresh, refresh: refresh };

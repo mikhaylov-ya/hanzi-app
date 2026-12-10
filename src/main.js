@@ -8,6 +8,30 @@ function esc(v) {
 }
 function escAttr(v) { return esc(v); }
 
+function plural(n, one, few, many) {
+  const abs = Math.abs(Number(n) || 0) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return many;
+  if (last === 1) return one;
+  if (last >= 2 && last <= 4) return few;
+  return many;
+}
+
+function formatLearnedAt(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return "";
+  try {
+    return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+  } catch (e) {
+    return "";
+  }
+}
+
+function lessonStatus(l) {
+  return l && l.status === "learned" ? "learned" : "learning";
+}
+
 /* ============ ТЕКУЩИЙ УРОК ============ */
 let currentLesson = window.HanziStore ? window.HanziStore.getLesson() : null;
 
@@ -33,9 +57,10 @@ function speak(text) {
 
 /* ============ СЛОВАРЬ ============ */
 function renderDict() {
-  const el = document.getElementById("dict");
+  const el = document.getElementById("dict-list") || document.getElementById("dict");
+  if (!el) return;
   if (!currentLesson || !currentLesson.words || !currentLesson.words.length) {
-    el.innerHTML = `<div class="empty"><div class="big">🗂️</div><p>В этом уроке пока нет слов. Импортируйте список во вкладке «💾 Данные» или сгенерируйте карточки.</p></div>`;
+    el.innerHTML = `<div class="empty"><div class="big">🗂️</div><p>В этом списке пока нет слов. Импортируйте список во вкладке «💾 Данные» или сгенерируйте карточки.</p></div>`;
     return;
   }
   let html = "";
@@ -316,22 +341,99 @@ function switchPanel(name) {
   if (name === "quiz") renderQuizStart();
 }
 
+let lessonActionMessage = "";
+
 function populateLessonSelect() {
   const sel = document.getElementById("lesson-select");
   if (!sel || !window.HanziStore) return;
   const lessons = window.HanziStore.getLessons();
-  sel.innerHTML = lessons.map((l, i) => `<option value="${i}">${esc(l.title)}</option>`).join("");
-  sel.value = String(window.HanziStore.getActiveIndex());
-  const n = currentLesson && currentLesson.words ? currentLesson.words.length : 0;
-  document.getElementById("lesson-count").textContent = `${n} слов`;
+  const active = window.HanziStore.getActiveIndex();
+  sel.innerHTML = lessons.map((l, i) => {
+    const icon = lessonStatus(l) === "learned" ? "✅" : "📖";
+    const count = (l.words || []).length;
+    return `<option value="${i}">${icon} ${i + 1}. ${esc(l.title)} · ${count}</option>`;
+  }).join("");
+  sel.value = String(active);
+
+  const prev = document.getElementById("lesson-prev");
+  const next = document.getElementById("lesson-next");
+  const busy = !!(window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy());
+  if (sel) sel.disabled = busy;
+  if (prev) prev.disabled = busy || active <= 0;
+  if (next) next.disabled = busy || active >= lessons.length - 1;
+
+  const l = currentLesson || window.HanziStore.getLesson();
+  const words = (l && l.words) || [];
+  const groups = lessonGroups(l).length;
+  const known = window.HanziStore.getKnown().length;
+  const countEl = document.getElementById("lesson-count");
+  if (countEl) {
+    countEl.textContent = `Список ${active + 1} из ${lessons.length} · ${words.length} ${plural(words.length, "слово", "слова", "слов")} · ${groups} ${plural(groups, "тема", "темы", "тем")} · известно ${known}`;
+  }
+  renderLessonActions();
+}
+
+function renderLessonActions() {
+  const el = document.getElementById("lesson-actions");
+  if (!el) return;
+  const l = currentLesson || (window.HanziStore ? window.HanziStore.getLesson() : null);
+  if (!l) { el.innerHTML = ""; return; }
+  const status = lessonStatus(l);
+  const words = (l.words || []).length;
+  const date = formatLearnedAt(l.learnedAt);
+  const busy = !!(window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy());
+  let html = "";
+
+  if (!words) {
+    html += `<span class="pill">Пустой список</span>`;
+  } else if (status === "learned") {
+    html += `<span class="pill learned">✅ Выучен${date ? " · " + esc(date) : ""}</span>`;
+    html += `<span class="lesson-note">слова уже в «Известных»</span>`;
+  } else {
+    html += `<span class="pill learning">📖 Изучается</span>`;
+    html += `<button class="btn ghost btn-sm" type="button" onclick="markCurrentLessonLearned()"${busy ? " disabled" : ""}>✅ Список выучен</button>`;
+  }
+  if (lessonActionMessage) html += `<span class="lesson-action-msg">${esc(lessonActionMessage)}</span>`;
+  el.innerHTML = html;
+}
+
+function markCurrentLessonLearned() {
+  if (!window.HanziStore) return;
+  if (window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy()) return;
+  const l = window.HanziStore.getLesson();
+  const words = (l && l.words) || [];
+  if (!words.length || lessonStatus(l) === "learned") return;
+  const title = l.title || "список";
+  if (!window.confirm(`Добавить ${words.length} ${plural(words.length, "слово", "слова", "слов")} списка «${title}» в известные? Слова останутся в списке для повторения.`)) return;
+  const r = window.HanziStore.markLessonLearned(window.HanziStore.getActiveIndex());
+  lessonActionMessage = `+${r.added} в известные (всего ${r.total})`;
+  renderLessonActions();
+  setTimeout(function () {
+    lessonActionMessage = "";
+    renderLessonActions();
+  }, 7000);
+}
+
+function stepLesson(delta) {
+  if (!window.HanziStore) return;
+  const i = window.HanziStore.getActiveIndex() + delta;
+  const lessons = window.HanziStore.getLessons();
+  if (i < 0 || i >= lessons.length) return;
+  lessonActionMessage = "";
+  window.HanziStore.setActiveLesson(i);
 }
 
 function initLessonPicker() {
   const sel = document.getElementById("lesson-select");
   if (!sel) return;
   sel.addEventListener("change", function () {
+    lessonActionMessage = "";
     window.HanziStore.setActiveLesson(+sel.value);
   });
+  const prev = document.getElementById("lesson-prev");
+  const next = document.getElementById("lesson-next");
+  if (prev) prev.addEventListener("click", function () { stepLesson(-1); });
+  if (next) next.addEventListener("click", function () { stepLesson(1); });
 }
 
 function onStoreChange() {
@@ -341,16 +443,27 @@ function onStoreChange() {
   renderQuizStart();
   if (window.TextReader) window.TextReader.setLesson(currentLesson);
   if (window.CardGenerator && window.CardGenerator.refresh) window.CardGenerator.refresh();
+  if (window.HanziDictEnrich && window.HanziDictEnrich.refresh) window.HanziDictEnrich.refresh();
+  if (window.DataPanel && window.DataPanel.refresh) window.DataPanel.refresh();
+}
+
+function onEnrichBusy() {
+  if (!window.HanziStore) return;
+  currentLesson = window.HanziStore.getLesson();
+  populateLessonSelect();
+  renderLessonActions();
   if (window.DataPanel && window.DataPanel.refresh) window.DataPanel.refresh();
 }
 
 function init() {
   if (!window.HanziStore) {
-    document.getElementById("dict").innerHTML = `<div class="empty"><p>Не загрузился слой данных (src/store.js).</p></div>`;
+    const el = document.getElementById("dict-list") || document.getElementById("dict");
+    if (el) el.innerHTML = `<div class="empty"><p>Не загрузился слой данных (src/store.js).</p></div>`;
     return;
   }
   currentLesson = window.HanziStore.getLesson();
   window.HanziStore.subscribe(onStoreChange);
+  window.addEventListener("hanzi:enrich", onEnrichBusy);
   initLessonPicker();
   populateLessonSelect();
   renderDict();
@@ -370,9 +483,11 @@ function init() {
 
   if (window.TextReader) window.TextReader.setLesson(currentLesson);
   if (window.CardGenerator) window.CardGenerator.init();
+  if (window.HanziDictEnrich) window.HanziDictEnrich.init();
   if (window.DataPanel) window.DataPanel.init();
 }
 
 window.switchPanel = switchPanel;
+window.markCurrentLessonLearned = markCurrentLessonLearned;
 
 init();

@@ -1,58 +1,16 @@
 /* ============================================================
-   Генератор полных карточек по шаблону (DeepSeek).
+   Вкладка «Карточки»: пакетный разбор и экспорт в Anki.
 
-   Берёт слова текущего урока из HanziStore, генерирует батчами
-   примеры / этимологию / мнемонику / употребление / HSK /
-   похожие иероглифы / задание на предложения.
+   Сам разбор и промпт живут в src/enricher.js, чтобы «Словарь»
+   и «Карточки» использовали один и тот же код.
    ============================================================ */
 "use strict";
 
 (function () {
-  const CARD_SYSTEM = `Ты — преподаватель китайского языка и методист, автор карточек для русскоязычного взрослого ученика. Пишешь на упрощённом китайском (简体字).
-
-Для КАЖДОГО слова составь полную учебную карточку по шаблону.
-
-ТРЕБОВАНИЯ
-1. h — иероглифы слова ровно как в запросе; p — пиньинь с тонами; ru — все оттенки значения через "; ".
-2. ex — минимум 3 примера употребления: { zh, ru }. Только иероглифы + русский перевод, БЕЗ пиньиня. Разные контексты и конструкции, не три клона одной фразы.
-3. note — оттенок смысла или ловушка, коротко.
-4. structure — разбор КАЖДОГО иероглифа слова: радикал/компоненты, роль компонента (смысл/фонетик), значение, тип иероглифа (象形 / 指事 / 会意 / 形声), как из частей складывается смысл. Живым текстом, без сухого списка.
-5. mnemonic — один яркий запоминающийся образ, собранный из компонентов (не перечисление).
-6. usage — коллокации, конструкции, ловушки.
-7. hsk — HSK1–HSK6 или пустая строка.
-8. confusables — 2+ похожих иероглифа 形近字: { h, p, diff }, где diff — правило отличия.
-9. production — задание на составление предложений: { syn, sem, comm } — синтаксис, смысловой оттенок, коммуникативная ситуация.
-10. ankiExs — 3+ примера { zh, ru } без пиньиня (можно те же, что ex, но лучше отдельные).
-11. Если слово — конструкция/фраза (например, 从…到…), разбирай её как конструкцию, но h оставь ровно как в запросе.
-12. Не выдумывай спорную этимологию; допустим «школьный» разбор для запоминания. Не используй HTML-теги.
-13. Верни ТОЛЬКО JSON-объект без markdown-обёртки и комментариев.
-
-СХЕМА
-{
-  "words": [
-    {
-      "h": "...",
-      "p": "...",
-      "ru": "...",
-      "grp": "тема",
-      "ex": [ { "zh": "...", "ru": "..." } ],
-      "note": "...",
-      "structure": "...",
-      "mnemonic": "...",
-      "usage": "...",
-      "hsk": "HSK2",
-      "confusables": [ { "h": "...", "p": "...", "diff": "..." } ],
-      "production": { "syn": "...", "sem": "...", "comm": "..." },
-      "ankiExs": [ { "zh": "...", "ru": "..." } ]
-    }
-  ]
-}`;
-
   let els = {};
   let lesson = null;
   let busy = false;
   let abortCtl = null;
-  let working = null;
   let lastError = "";
   let lastRaw = "";
   let lastStatus = "";
@@ -64,34 +22,12 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
-  function plain(v) {
-    return str(v)
-      .replace(/<br\s*\/?>/gi, " ")
-      .replace(/<[^>]+>/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-  function pinyinOf(h) {
-    try {
-      if (window.pinyinPro && h) {
-        return window.pinyinPro.pinyin(h, { toneType: "symbol" })
-          .replace(/\s+er\b/g, "r")
-          .replace(/\s+([，。！？、；：,.!?;:])/g, "$1");
-      }
-    } catch (e) { /* ignore */ }
-    return "";
-  }
-  function clone(v) { try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; } }
-  function chunk(list, size) {
-    const out = [];
-    for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-    return out;
-  }
 
   function shellHtml() {
     return `
 <div class="gen-intro">
   <div class="lesson-line" id="cards-lesson-line"></div>
+  <p class="hint" style="margin-top:6px">Основной разбор списка — во вкладке «📖 Словарь». Здесь — пакетный режим, скачивание и экспорт в Anki.</p>
 </div>
 
 <div class="gen-grid">
@@ -153,7 +89,7 @@
     const known = window.HanziStore ? window.HanziStore.getKnown().length : 0;
     const words = lesson ? lesson.words : [];
     const complete = words.filter(isComplete).length;
-    els.line.innerHTML = `Урок: <b>${esc(lesson ? lesson.title : "")}</b> · слов: ${words.length} · готово: ${complete} · известных: ${known}`;
+    els.line.innerHTML = `Список: <b>${esc(lesson ? lesson.title : "")}</b> · слов: ${words.length} · готово: ${complete} · известных: ${known}`;
   }
 
   function refresh() {
@@ -170,22 +106,20 @@
     return Math.max(1, Math.min(5, n));
   }
 
+  function isComplete(w) {
+    return window.HanziEnricher ? window.HanziEnricher.isComplete(w) : false;
+  }
+
   function targets() {
     if (!lesson) return [];
     const overwrite = els.overwrite.checked;
     return lesson.words.filter(function (w) { return overwrite || !isComplete(w); });
   }
 
-  function isComplete(w) {
-    const ex = (w.ankiExs && w.ankiExs.length) ? w.ankiExs : (w.ex || []);
-    const prod = w.production && (w.production.syn || w.production.sem || w.production.comm);
-    return !!(w.structure && w.mnemonic && w.usage && ex.length >= 3 && prod && (w.confusables || []).length >= 2);
-  }
-
   function render() {
     if (!els.result) return;
     if (!lesson || !lesson.words.length) {
-      els.result.innerHTML = `<div class="gen-empty"><div class="big">✨</div><div>В уроке пока нет слов</div><p class="hint">Импортируйте список во вкладке «💾 Данные» — и можно генерировать карточки.</p></div>`;
+      els.result.innerHTML = `<div class="gen-empty"><div class="big">✨</div><div>В списке пока нет слов</div><p class="hint">Импортируйте список во вкладке «💾 Данные» — и можно генерировать карточки.</p></div>`;
       return;
     }
     const list = targets();
@@ -193,10 +127,10 @@
     const batch = currentBatch();
     const requests = Math.ceil(list.length / batch);
     const total = lesson.words.length;
-    const complete = total - list.length;
+    const incomplete = lesson.words.filter(function (w) { return !isComplete(w); }).length;
 
     let html = `<div class="card-summary">
-      <div><span class="big-num">${total}</span> слов в уроке · <span class="big-num">${complete}</span> готово · к генерации: <b>${list.length}</b></div>
+      <div><span class="big-num">${total}</span> слов в списке · <span class="big-num">${total - incomplete}</span> готово · к генерации: <b>${list.length}</b></div>
       <div class="row">
         <span>Запросов: ~${requests}</span>
         <span>Модель: ${esc(window.HanziApi ? window.HanziApi.getModel() : "—")}</span>
@@ -218,7 +152,7 @@
     html += `</div>`;
 
     html += `<div class="gen-actions" style="margin-top:14px">
-      <button class="btn ghost" data-card-download type="button">⬇️ Скачать урок .json</button>
+      <button class="btn ghost" data-card-download type="button">⬇️ Скачать список .json</button>
       <button class="btn ghost" data-card-anki type="button">📤 Экспорт в Anki</button>
     </div>`;
 
@@ -276,69 +210,28 @@
     </details>`;
   }
 
-  function promptFor(batchWords) {
-    const lines = batchWords.map(function (w) {
-      return `${w.h}${w.p ? " (" + w.p + ")" : ""}${w.ru ? " — " + w.ru : ""}${w.grp ? " [" + w.grp + "]" : ""}`;
-    }).join("\n");
-    return `Составь полные карточки для слов урока «${lesson.title}».
-
-Слова:
-${lines}
-
-Группа/тема: ${str(els.group.value) || "выбери сам(а) по смыслу"}.
-
-Верни JSON строго по схеме из системного сообщения.`;
-  }
-
-  function normalizeExamples(value) {
-    return arr(value).map(function (e) {
-      if (typeof e === "string") return { zh: plain(e), ru: "" };
-      return { zh: plain(e && e.zh), ru: plain(e && e.ru) };
-    }).filter(function (e) { return e.zh; });
-  }
-
-  function normalizeConf(value) {
-    return arr(value).map(function (c) {
-      return { h: plain(c && c.h), p: plain(c && c.p), diff: plain(c && c.diff) };
-    }).filter(function (c) { return c.h; });
-  }
-
-  function normalizeProduction(value) {
-    if (!value || typeof value !== "object") return null;
-    const p = {
-      syn: plain(value.syn),
-      sem: plain(value.sem),
-      comm: plain(value.comm)
-    };
-    return (p.syn || p.sem || p.comm) ? p : null;
-  }
-
-  function normalizeCard(raw, original, group) {
-    const ex = normalizeExamples(raw && raw.ex);
-    const anki = normalizeExamples(raw && raw.ankiExs);
-    const fallbackEx = ex.length ? ex : (anki.length ? anki : (original.ex || []));
-    const fallbackAnki = anki.length ? anki : fallbackEx;
-    const conf = normalizeConf(raw && raw.confusables);
-    return Object.assign({}, original, {
-      h: original.h,
-      p: plain(raw && raw.p) || original.p || pinyinOf(original.h),
-      ru: plain(raw && raw.ru) || original.ru || "",
-      grp: group || plain(raw && raw.grp) || original.grp || "Без темы",
-      ex: fallbackEx,
-      ankiExs: fallbackAnki,
-      note: plain(raw && raw.note) || original.note || "",
-      structure: plain(raw && raw.structure) || original.structure || "",
-      mnemonic: plain(raw && raw.mnemonic) || original.mnemonic || "",
-      usage: plain(raw && raw.usage) || original.usage || "",
-      hsk: plain(raw && raw.hsk) || original.hsk || "",
-      confusables: conf.length ? conf : (original.confusables || []),
-      production: normalizeProduction(raw && raw.production) || original.production || null
-    });
+  function renderProgress(p) {
+    if (!els.result || !p) return;
+    const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+    els.result.innerHTML = `<div class="loading-card">
+      <div class="spinner"></div>
+      <div class="gen-phase">Партия ${p.batchNo} / ${p.batchesTotal}</div>
+      <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+      <div class="hint">${p.done} / ${p.total} слов · ${esc(p.words)}</div>
+      <div class="card-log">Обычно 1–3 минуты на 10 слов. Можно отменить — готовые партии уже сохраняются.</div>
+      <button class="btn ghost" data-card-cancel type="button">Отменить</button>
+    </div>`;
   }
 
   async function start() {
     ensure();
     if (busy || !lesson) return;
+    if (window.HanziDictEnrich && window.HanziDictEnrich.isBusy && window.HanziDictEnrich.isBusy()) {
+      lastError = "Сначала дождитесь окончания разбора в «Словаре».";
+      lastStatus = "";
+      render();
+      return;
+    }
     if (!window.HanziApi || !window.HanziApi.hasKey()) {
       lastError = "Нет API-ключа DeepSeek. Введите его в настройках.";
       lastStatus = "";
@@ -354,87 +247,52 @@ ${lines}
     }
 
     const batchSize = currentBatch();
-    const batches = chunk(list, batchSize);
-    const group = str(els.group.value);
+    const index = window.HanziStore.getActiveIndex();
+    const title = lesson.title;
     busy = true;
     lastError = "";
     lastRaw = "";
     lastStatus = "";
     abortCtl = new AbortController();
-    working = clone(lesson.words);
+    if (window.DataPanel && window.DataPanel.refresh) window.DataPanel.refresh();
 
     els.generate.disabled = true;
     els.cancel.hidden = false;
     els.status.className = "gen-status";
     els.status.textContent = "Генерирую…";
 
-    let done = 0;
-    let generated = 0;
-    let aborted = false;
-
-    for (let bi = 0; bi < batches.length; bi++) {
-      const batch = batches[bi];
-      renderProgress(bi + 1, batches.length, done, list.length, batch.map(function (w) { return w.h; }).join(" "));
-      try {
-        const res = await window.HanziApi.requestJSON({
-          system: CARD_SYSTEM,
-          user: promptFor(batch),
-          temperature: 1.0,
-          maxTokens: 4096,
-          signal: abortCtl.signal
-        });
-        const rawWords = Array.isArray(res.data) ? res.data : arr(res.data && (res.data.words || res.data.cards));
-        if (!rawWords.length) throw new Error("Модель не вернула карточки для этой партии. Попробуйте ещё раз.");
-        rawWords.forEach(function (raw) {
-          const h = plain(raw && raw.h);
-          const orig = batch.find(function (w) { return w.h === h; });
-          if (!orig) return;
-          const card = normalizeCard(raw, orig, group);
-          const idx = working.findIndex(function (w) { return w.h === card.h; });
-          if (idx >= 0) working[idx] = card; else working.push(card);
-          generated++;
-        });
-        window.HanziStore.setLessonWords(working);
-        done += batch.length;
-      } catch (e) {
-        if (e && e.name === "AbortError") {
-          aborted = true;
-          lastStatus = "Остановлено. Уже сгенерированные карточки сохранены.";
-        } else {
-          lastError = (e && e.message) ? e.message : String(e);
-          if (e && e.raw) lastRaw = e.raw;
-        }
-        break;
-      }
-    }
+    const result = await window.HanziEnricher.generate({
+      lesson: lesson,
+      lessonIndex: index,
+      lessonTitle: title,
+      words: list,
+      batchSize: batchSize,
+      group: str(els.group.value),
+      signal: abortCtl.signal,
+      onProgress: renderProgress
+    });
 
     busy = false;
     abortCtl = null;
     els.generate.disabled = false;
     els.cancel.hidden = true;
     lesson = window.HanziStore.getLesson();
+    if (window.DataPanel && window.DataPanel.refresh) window.DataPanel.refresh();
 
-    if (!lastError && !aborted) {
-      lastStatus = `Готово: ${generated} карточек, ${done}/${list.length} слов. Всё сохранено в урок.`;
-    } else if (lastError) {
-      lastStatus = `Сохранено частично: ${generated} карточек.`;
+    lastError = result.error || "";
+    lastRaw = result.raw || "";
+    if (lastError) {
+      lastStatus = `Сохранено частично: ${result.generated} карточек.`;
+    } else if (result.aborted) {
+      lastStatus = "Остановлено. Уже сгенерированные карточки сохранены.";
+    } else {
+      lastStatus = `Готово: ${result.generated} карточек, ${result.done}/${result.total} слов. Всё сохранено в список.`;
     }
+
     els.status.className = "gen-status " + (lastError ? "err" : "ok");
     els.status.textContent = lastError ? "Ошибка — смотри ниже." : lastStatus;
     lessonLine();
     render();
-  }
-
-  function renderProgress(batchNo, batchesTotal, done, total, words) {
-    const pct = total ? Math.round(done / total * 100) : 0;
-    els.result.innerHTML = `<div class="loading-card">
-      <div class="spinner"></div>
-      <div class="gen-phase">Партия ${batchNo} / ${batchesTotal}</div>
-      <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-      <div class="hint">${done} / ${total} слов · ${esc(words)}</div>
-      <div class="card-log">Обычно 1–3 минуты на 10 слов. Можно отменить — готовые партии уже сохраняются.</div>
-      <button class="btn ghost" data-card-cancel type="button">Отменить</button>
-    </div>`;
   }
 
   function onResultClick(e) {
@@ -478,5 +336,11 @@ ${lines}
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  window.CardGenerator = { init: refresh, refresh: refresh };
+  window.CardGenerator = {
+    init: refresh,
+    refresh: refresh,
+    start: start,
+    isComplete: isComplete,
+    isBusy: function () { return busy; }
+  };
 })();

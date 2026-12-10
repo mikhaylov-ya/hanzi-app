@@ -45,8 +45,11 @@
   }
 
   function lesson(l) {
+    const status = l && l.status === "learned" ? "learned" : "learning";
     return {
       title: str(l && l.title) || "Мой урок",
+      status: status,
+      learnedAt: status === "learned" ? str(l && l.learnedAt) : "",
       words: dedupe(arr(l && l.words).map(word).filter(function (w) { return w.h; }))
     };
   }
@@ -66,7 +69,7 @@
     const lessons = (typeof LESSONS !== "undefined" && Array.isArray(LESSONS)) ? LESSONS : [];
     const known = (typeof KNOWN_WORDS !== "undefined" && Array.isArray(KNOWN_WORDS)) ? KNOWN_WORDS : [];
     return {
-      version: 1,
+      version: 2,
       lessons: lessons.map(lesson),
       known: dedupe(known.map(function (w) {
         return { h: str(w && w.h), p: str(w && w.p), ru: str(w && w.ru) };
@@ -78,14 +81,14 @@
   function sanitize(raw) {
     if (!raw || typeof raw !== "object") return null;
     const out = {
-      version: 1,
+      version: 2,
       lessons: arr(raw.lessons).map(lesson).filter(function (l) { return l.words.length; }),
       known: dedupe(arr(raw.known).map(function (w) {
         return { h: str(w && w.h), p: str(w && w.p), ru: str(w && w.ru) };
       }).filter(function (w) { return w.h; })),
       activeLesson: Math.max(0, parseInt(raw.activeLesson, 10) || 0)
     };
-    if (!out.lessons.length) out.lessons = [{ title: "Мой урок", words: [] }];
+    if (!out.lessons.length) out.lessons = [lesson({ title: "Мой урок", words: [] })];
     out.activeLesson = Math.min(out.activeLesson, out.lessons.length - 1);
     return out;
   }
@@ -123,6 +126,24 @@
     emit(type);
   }
 
+  function mergeKnownInto(words) {
+    const map = new Map(state.known.map(function (w) { return [w.h, w]; }));
+    arr(words).forEach(function (w) {
+      const h = str(w && w.h);
+      if (!h) return;
+      const cur = map.get(h) || { h: h, p: "", ru: "" };
+      if (!cur.p && w.p) cur.p = str(w.p);
+      if (!cur.ru && w.ru) cur.ru = str(w.ru);
+      map.set(h, cur);
+    });
+    state.known = Array.from(map.values());
+    return state.known.length;
+  }
+
+  function clampIndex(index) {
+    return Math.max(0, Math.min(parseInt(index, 10) || 0, state.lessons.length - 1));
+  }
+
   const api = {
     getState: function () { return state; },
     getLessons: function () { return state.lessons; },
@@ -156,9 +177,21 @@
       return l;
     },
 
+    /* Сохранение по захваченному списку: генератор не должен писать
+       в другой список, если пользователь переключился во время разбора. */
+    setLessonWordsAt: function (index, title, words) {
+      const i = clampIndex(index);
+      const l = state.lessons[i];
+      if (!l) return null;
+      if (title && l.title !== title) return null;
+      l.words = dedupe(arr(words).map(word).filter(function (w) { return w.h; }));
+      commit("lesson");
+      return l;
+    },
+
     setLessons: function (lessons) {
       state.lessons = arr(lessons).map(lesson).filter(function (l) { return l.words.length; });
-      if (!state.lessons.length) state.lessons = [{ title: "Мой урок", words: [] }];
+      if (!state.lessons.length) state.lessons = [lesson({ title: "Мой урок", words: [] })];
       state.activeLesson = Math.min(state.activeLesson, state.lessons.length - 1);
       commit("lesson");
     },
@@ -172,18 +205,21 @@
     },
 
     mergeKnown: function (words) {
-      const map = new Map(state.known.map(function (w) { return [w.h, w]; }));
-      arr(words).forEach(function (w) {
-        const h = str(w && w.h);
-        if (!h) return;
-        const cur = map.get(h) || { h: h, p: "", ru: "" };
-        if (!cur.p && w.p) cur.p = str(w.p);
-        if (!cur.ru && w.ru) cur.ru = str(w.ru);
-        map.set(h, cur);
-      });
-      state.known = Array.from(map.values());
+      mergeKnownInto(words);
       commit("known");
       return state.known;
+    },
+
+    markLessonLearned: function (index) {
+      const i = clampIndex(index);
+      const l = state.lessons[i];
+      if (!l) return { added: 0, total: state.known.length, lesson: null };
+      const before = state.known.length;
+      mergeKnownInto(l.words);
+      l.status = "learned";
+      if (!l.learnedAt) l.learnedAt = new Date().toISOString();
+      commit("lesson");
+      return { added: state.known.length - before, total: state.known.length, lesson: l };
     },
 
     exportBackup: function () { return clone(state); },
@@ -217,6 +253,8 @@
       }).length;
       return {
         lessons: state.lessons.length,
+        learned: state.lessons.filter(function (l) { return l.status === "learned"; }).length,
+        learning: state.lessons.filter(function (l) { return l.status !== "learned"; }).length,
         words: arr(l && l.words).length,
         complete: complete,
         known: state.known.length,

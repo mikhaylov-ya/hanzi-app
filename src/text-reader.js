@@ -34,6 +34,16 @@
 
   const LEVELS = ["HSK2", "HSK3", "HSK4"];
 
+  // Актуальные имена моделей DeepSeek. deepseek-chat и deepseek-reasoner
+  // официально отключены (после 24.07.2026), но оставлены для старых настроек.
+  const MODELS = [
+    { v: "deepseek-flash", label: "deepseek-flash — быстрая (по умолчанию)" },
+    { v: "deepseek-v4-pro", label: "deepseek-v4-pro — умнее, медленнее" },
+    { v: "deepseek-chat", label: "deepseek-chat — старое имя (для прокси)" },
+    { v: "deepseek-reasoner", label: "deepseek-reasoner — старое имя, рассуждения (для прокси)" }
+  ];
+  const DEFAULT_MODEL = "deepseek-flash";
+
   const PHASES = [
     "Придумываю ситуацию…",
     "Подбираю слова…",
@@ -82,6 +92,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
   let current = null;
   let genError = "";
   let lastRaw = "";
+  let lastMeta = null;
   let busy = false;
   let abortCtl = null;
   let timer = null;
@@ -205,10 +216,15 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
     </div>
     <div class="field">
       <label for="api-model">Модель</label>
-      <select id="api-model">
-        <option value="deepseek-chat">deepseek-chat — быстрая</option>
-        <option value="deepseek-reasoner">deepseek-reasoner — умнее, медленнее</option>
+      <select id="api-model"></select>
+    </div>
+    <div class="field">
+      <label for="api-thinking">Рассуждения модели</label>
+      <select id="api-thinking">
+        <option value="off">Выключены — быстро (по умолчанию)</option>
+        <option value="on">Включены — дольше, дороже</option>
       </select>
+      <div class="hint">Рассуждения тратят тот же лимит токенов, что и ответ: с ними текст чаще обрывается.</div>
     </div>
     <div class="field">
       <label for="api-base">Адрес API</label>
@@ -277,6 +293,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
       keySave: root.querySelector("#api-key-save"),
       keyStatus: root.querySelector("#api-key-status"),
       model: root.querySelector("#api-model"),
+      thinking: root.querySelector("#api-thinking"),
       base: root.querySelector("#api-base"),
       topic: root.querySelector("#gen-topic"),
       group: root.querySelector("#gen-group"),
@@ -302,12 +319,26 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
     if (!str(els.key.value)) els.apiBox.open = true;
   }
 
+  /* Модель из старых настроек может быть не из списка — тогда
+     добавляем её отдельным пунктом, чтобы селект не «врал». */
+  function fillModels(selected) {
+    if (!els.model) return;
+    const cur = str(selected) || DEFAULT_MODEL;
+    const known = MODELS.some(function (m) { return m.v === cur; });
+    els.model.innerHTML =
+      (known ? "" : `<option value="${escAttr(cur)}">${esc(cur)} — из настроек</option>`) +
+      MODELS.map(function (m) { return `<option value="${m.v}">${esc(m.label)}</option>`; }).join("");
+    els.model.value = cur;
+  }
+
   function loadCfg() {
     let cfg = {};
     try { cfg = JSON.parse(lsGet(LS_CFG) || "{}") || {}; } catch (e) { cfg = {}; }
     els.key.value = window.HanziApi ? window.HanziApi.getKey() : "";
     els.topic.value = str(cfg.topic);
-    els.model.value = window.HanziApi ? window.HanziApi.getModel() : (str(cfg.model) || "deepseek-chat");
+    fillModels(window.HanziApi ? window.HanziApi.getModel() : str(cfg.model));
+    els.thinking.value = (window.HanziApi && window.HanziApi.getThinking && window.HanziApi.getThinking())
+      ? "on" : "off";
     els.base.value = window.HanziApi ? window.HanziApi.getBase() : (str(cfg.base) || "https://api.deepseek.com");
     els.length.value = LENGTHS[cfg.length] ? cfg.length : "medium";
     els.genre.value = GENRES[cfg.genre] ? cfg.genre : "story";
@@ -342,6 +373,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
       genre: els.genre.value,
       level: els.level.value,
       model: els.model.value,
+      thinking: !!(els.thinking && els.thinking.value === "on"),
       base: str(els.base.value),
       tasks: {
         comp: els.tasks.comp.checked,
@@ -358,6 +390,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
     if (window.HanziApi) {
       window.HanziApi.setModel(c.model);
       window.HanziApi.setBase(c.base);
+      window.HanziApi.setThinking(!!c.thinking);
     }
     lsSet(LS_CFG, JSON.stringify(c));
   }
@@ -375,6 +408,8 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
       els.keyStatus.style.color = "";
       els.keyStatus.textContent = "Ключ хранится только в localStorage этого браузера и не попадает в исходники.";
     }, 3500);
+    if (window.HanziDictEnrich && window.HanziDictEnrich.refresh) window.HanziDictEnrich.refresh();
+    if (window.CardGenerator && window.CardGenerator.refresh) window.CardGenerator.refresh();
   }
 
   function bind() {
@@ -386,7 +421,8 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
 
     const cfgFields = [
       els.topic, els.group, els.count, els.length, els.genre, els.level,
-      els.model, els.base, els.tasks.comp, els.tasks.tf, els.tasks.cloze, els.tasks.prod
+      els.model, els.thinking, els.base,
+      els.tasks.comp, els.tasks.tf, els.tasks.cloze, els.tasks.prod
     ];
     cfgFields.forEach(function (el) {
       el.addEventListener("change", saveCfg);
@@ -438,6 +474,7 @@ comprehension — 3, true_false — 3, cloze — 3, production — 2, notes — 
     current = loadLast();
     genError = "";
     lastRaw = "";
+    lastMeta = null;
     els.status.className = "gen-status";
     els.status.textContent = "";
     els.genBtn.textContent = current ? "✨ Сгенерировать заново" : "✨ Сгенерировать текст";
@@ -563,15 +600,18 @@ ${knownLines || "(только слова урока)"}
 
   async function callDeepSeek(cfg, targets) {
     abortCtl = new AbortController();
-    const model = window.HanziApi ? window.HanziApi.getModel() : "deepseek-chat";
+    // max_tokens берём из api.js: там же учитывается режим рассуждений.
     const result = await window.HanziApi.requestJSON({
       system: SYSTEM_PROMPT,
       user: buildUserPrompt(targets, cfg),
       temperature: 1.0,
-      maxTokens: /reasoner/i.test(model) ? 6000 : 4096,
       signal: abortCtl.signal
     });
-    return normalize(result.data);
+    return {
+      data: normalize(result.data),
+      partial: !!result.partial,
+      finishReason: str(result.finishReason)
+    };
   }
 
   /* ---------- генерация ---------- */
@@ -601,6 +641,7 @@ ${knownLines || "(только слова урока)"}
     busy = true;
     genError = "";
     lastRaw = "";
+    lastMeta = null;
     els.genBtn.disabled = true;
     els.cancelBtn.hidden = false;
     els.status.className = "gen-status";
@@ -609,11 +650,24 @@ ${knownLines || "(только слова урока)"}
     startTimer();
 
     try {
-      const data = await callDeepSeek(cfg, targets);
-      current = { ts: Date.now(), cfg: cfg, targets: targets, data: data };
+      const out = await callDeepSeek(cfg, targets);
+      const data = out.data;
+      current = {
+        ts: Date.now(),
+        cfg: cfg,
+        targets: targets,
+        data: data,
+        partial: out.partial,
+        finishReason: out.finishReason
+      };
       saveLast();
-      els.status.className = "gen-status ok";
-      els.status.textContent = `Готово: ${targets.length} целевых слов, ${charCount(data.paragraphs)} иероглифов.`;
+      if (out.partial) {
+        els.status.className = "gen-status err";
+        els.status.textContent = `Готово, но с обрывом: ${targets.length} целевых слов, ${charCount(data.paragraphs)} иероглифов.`;
+      } else {
+        els.status.className = "gen-status ok";
+        els.status.textContent = `Готово: ${targets.length} целевых слов, ${charCount(data.paragraphs)} иероглифов.`;
+      }
     } catch (e) {
       if (e && e.name === "AbortError") {
         genError = "Генерация отменена.";
@@ -621,6 +675,14 @@ ${knownLines || "(только слова урока)"}
         genError = (e && e.message) ? e.message : String(e);
       }
       if (e && e.raw) lastRaw = e.raw;
+      lastMeta = {
+        finishReason: (e && e.finishReason) || "",
+        finishHint: (e && e.finishHint) || "",
+        maxTokens: (e && e.maxTokens) || 0,
+        usage: (e && e.usage) || null,
+        reasoning: !!(e && e.reasoning),
+        code: (e && e.code) || ""
+      };
       els.status.className = "gen-status err";
       els.status.textContent = "Не получилось.";
     } finally {
@@ -719,17 +781,48 @@ ${knownLines || "(только слова урока)"}
     </div>`;
   }
 
+  /* Обрезанный ответ виден как есть: начало + конец. Раньше показывались
+     только первые 4000 символов, и обрыв выглядел «нормальным началом». */
+  function rawPreview(raw) {
+    const t = str(raw);
+    if (!t) return "";
+    if (t.length <= 4000) return t;
+    const head = t.slice(0, 2500);
+    const tail = t.slice(-1000);
+    return head + `\n\n… [вырезано ${t.length - 3500} символов] …\n\n` + tail;
+  }
+
+  function errorMetaHtml() {
+    if (!lastMeta) return "";
+    const bits = [];
+    if (lastMeta.finishReason) {
+      bits.push(`finish_reason: <b>${esc(lastMeta.finishReason)}</b>` +
+        (lastMeta.finishHint ? ` (${esc(lastMeta.finishHint)})` : ""));
+    }
+    if (lastMeta.maxTokens) bits.push(`max_tokens: ${lastMeta.maxTokens}`);
+    if (lastMeta.usage && lastMeta.usage.completion_tokens) {
+      bits.push(`сгенерировано токенов: ${lastMeta.usage.completion_tokens}`);
+    }
+    if (lastMeta.reasoning) bits.push("в ответе был reasoning_content");
+    if (lastRaw) bits.push(`символов в ответе: ${str(lastRaw).length}`);
+    if (!bits.length) return "";
+    return `<div class="hint" style="margin:8px 0 0">${bits.join(" · ")}</div>`;
+  }
+
   function errorHtml(msg) {
     return `<div class="err-card">
       <div class="err-title">Не удалось сгенерировать текст</div>
       <div class="err-msg">${esc(msg)}</div>
-      ${lastRaw ? `<details><summary>Сырой ответ API</summary><pre>${esc(str(lastRaw).slice(0, 4000))}</pre></details>` : ""}
+      ${errorMetaHtml()}
+      ${lastRaw ? `<details><summary>Сырой ответ API</summary><pre>${esc(rawPreview(lastRaw))}</pre></details>` : ""}
       <div class="gen-actions" style="margin:12px 0 0">
         <button class="btn" data-regen type="button">Повторить</button>
         <button class="btn ghost" data-open-api type="button">Настройки API</button>
       </div>
     </div>`;
   }
+
+  const PARTIAL_WARNING = `<div class="hint" style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412">⚠️ Модель остановилась на лимите ответа (finish_reason: length) — текст мог обрезаться, часть заданий может отсутствовать. Нажмите «Перегенерировать» или выключите рассуждения в настройках API.</div>`;
 
   function textHtml(cur) {
     const d = cur.data;
@@ -771,7 +864,7 @@ ${knownLines || "(только слова урока)"}
       }).join("")}</ul>`
       : "";
 
-    return `<div class="${cls}">
+    return `${cur.partial ? PARTIAL_WARNING : ""}<div class="${cls}">
       <div class="text-head">
         <div>
           <div class="text-title-zh">${esc(d.title_zh)}</div>

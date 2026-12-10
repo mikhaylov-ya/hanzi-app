@@ -37,12 +37,30 @@
   .sub { color: var(--muted); font-size: 14px; }
 
   .lesson-picker { margin: 16px 0 4px; }
-  .lesson-picker select {
-    width: 100%; padding: 10px 12px; font-size: 15px; font-weight: 600;
+  .lesson-nav { display: flex; align-items: stretch; gap: 8px; }
+  .lesson-nav select {
+    flex: 1; min-width: 0; width: auto; padding: 10px 12px; font-size: 15px; font-weight: 600;
     border: 1px solid var(--line); border-radius: 10px; background: var(--card);
     color: var(--ink); cursor: pointer;
   }
-  .lesson-count { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+  .lesson-step {
+    width: 44px; flex: 0 0 44px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card); color: var(--ink); font-size: 24px; line-height: 1;
+    cursor: pointer;
+  }
+  .lesson-step:hover:not(:disabled) { border-color: var(--accent); }
+  .lesson-step:disabled { opacity: .35; cursor: default; }
+  .lesson-count { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .lesson-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; }
+  .lesson-note, .lesson-action-msg { color: var(--muted); font-size: 12.5px; }
+  .lesson-action-msg { color: var(--ok); font-weight: 600; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px;
+    border-radius: 999px; font-size: 12.5px; font-weight: 700; background: #eef2f7; color: var(--accent-2);
+  }
+  .pill.learning { background: #fff7e6; color: #9a6200; }
+  .pill.learned { background: #e8f7ee; color: var(--ok); }
+  .btn-sm { padding: 7px 12px; font-size: 12.5px; border-radius: 8px; }
   .export-row { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .export-status { font-size: 13px; color: var(--muted); }
   .export-status.ok { color: var(--ok); }
@@ -302,6 +320,10 @@
   .data-card textarea { width: 100%; padding: 9px 11px; font-size: 13px; border: 1px solid var(--line); border-radius: 9px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; min-height: 96px; }
   .radio-row { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin: 4px 0 10px; }
   .radio-row label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  .check-row { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; margin: 8px 0 4px; cursor: pointer; }
+  .check-row input { margin-top: 2px; }
+  .import-next { margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; background: #fafbfd; font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .import-next.ok { color: var(--ok); border-color: #b7dfc5; background: #f2fbf5; }
   .preview { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfd; padding: 10px 12px; font-size: 12.5px; }
   .preview-head { font-weight: 700; margin-bottom: 6px; }
   .preview ul { margin: 0; padding-left: 18px; max-height: 190px; overflow: auto; }
@@ -313,6 +335,23 @@
   .import-status.ok { color: var(--ok); }
   .import-status.err { color: #b91c1c; }
   .format-code { background: #f3f5f9; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; }
+
+  /* ===== Разбор списка в «Словаре» ===== */
+  .dict-enrich {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 12px 16px; margin: 4px 0 18px;
+  }
+  .dict-enrich summary { cursor: pointer; font-weight: 700; color: var(--accent-2); font-size: 15px; }
+  .dict-enrich-count { color: var(--muted); font-weight: 500; font-size: 13px; margin-left: 6px; }
+  .dict-enrich-body { margin-top: 10px; }
+  .dict-enrich-body > .hint { margin: 0 0 10px; }
+  .dict-enrich-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; margin: 10px 0; }
+  .dict-enrich-meta { font-size: 12.5px; color: var(--muted); margin: 8px 0; }
+  .dict-enrich-meta b { color: var(--ink); }
+  .dict-enrich-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+  .dict-enrich-busy .dict-enrich-head { font-weight: 700; color: var(--accent-2); margin-bottom: 8px; }
+  .dict-enrich .progress-track { margin: 10px 0; }
+  .dict-enrich .api-warning { margin: 10px 0 0; }
 
   /* ===== Генератор карточек ===== */
   .check-field label { display: flex; align-items: center; gap: 7px; font-size: 13.5px; text-transform: none; letter-spacing: 0; color: var(--ink); }
@@ -350,6 +389,10 @@
     .wrap { padding-left: 12px; padding-right: 12px; }
     .tabs { flex-wrap: wrap; overflow-x: visible; }
     .tab { white-space: nowrap; flex: 0 0 auto; }
+    .lesson-step { width: 38px; flex-basis: 38px; font-size: 21px; }
+    .lesson-nav select { font-size: 14px; padding: 9px 10px; }
+    .dict-enrich { padding: 10px 12px; }
+    .dict-enrich-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -361,8 +404,13 @@
   </header>
 
   <div class="lesson-picker">
-    <select id="lesson-select"></select>
+    <div class="lesson-nav">
+      <button class="lesson-step" id="lesson-prev" type="button" aria-label="Предыдущий список">‹</button>
+      <select id="lesson-select" aria-label="Список слов"></select>
+      <button class="lesson-step" id="lesson-next" type="button" aria-label="Следующий список">›</button>
+    </div>
     <div class="lesson-count" id="lesson-count"></div>
+    <div class="lesson-actions" id="lesson-actions"></div>
     <div class="export-row">
       <button class="btn" id="anki-export" onclick="exportToAnki()">📤 Экспорт в Anki</button>
       <span class="export-status" id="export-status"></span>
@@ -377,7 +425,10 @@
     <button class="tab" data-panel="data">💾 Данные</button>
   </nav>
 
-  <section id="dict" class="panel active"></section>
+  <section id="dict" class="panel active">
+    <div id="dict-enrich"></div>
+    <div id="dict-list"></div>
+  </section>
   <section id="quiz" class="panel"></section>
   <section id="text" class="panel"></section>
   <section id="cards" class="panel"></section>
@@ -391,8 +442,10 @@
 <script src="src/parsers.js"></script>
 <script src="src/api.js"></script>
 <script src="src/word-links.js"></script>
+<script src="src/enricher.js"></script>
 <script src="src/text-reader.js"></script>
 <script src="src/cards.js"></script>
+<script src="src/dict-enrich.js"></script>
 <script src="src/data-panel.js"></script>
 <script src="src/main.js"></script>
 </body>
